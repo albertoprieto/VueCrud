@@ -25,4 +25,10 @@ assert.equal(fila(pasado, [nota()]).permisoVencido, false);
 // Si después llega comprobante, manda el comprobante.
 assert.equal(fila(pasado, [nota({ comprobantes: ['a.pdf'] })]).estado, ESTADOS.CON_COMPROBANTE);
 
+// Pago Técnico: mismo trato.
+const tecnico = { ...base, pago_tecnico_fecha: '2026-10-30T10:00:00' };
+assert.equal(estadoDeReporte(tecnico, new Map()).estado, ESTADOS.PAGO_TECNICO);
+assert.equal(fila(tecnico, [nota()]).permisoVencido, false);
+assert.equal(fila(tecnico, [nota({ comprobantes: ['a.pdf'] })]).estado, ESTADOS.CON_COMPROBANTE);
+
 console.log('ok');

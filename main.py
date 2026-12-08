@@ -4544,15 +4544,15 @@ def quitar_garantia_reporte(reporte_id: int, current=Depends(get_current_user)):
     return {"message": "Garantía quitada, el reporte vuelve a contar como pendiente"}
 
 
-@app.put("/reportes-servicio/{reporte_id}/pagado-pasado")
-def marcar_pagado_pasado(reporte_id: int, current=Depends(require_admin)):
-    """Marca un reporte como ya pagado en el pasado: no pide nota ni
-    comprobante y deja de figurar como pendiente en Comisiones."""
+def _marcar_pago_flag(reporte_id: int, pref: str, username: str):
+    """pref: 'pagado_pasado' | 'pago_tecnico' — columnas <pref>_por / <pref>_fecha.
+    Marca el reporte como ya pagado: no pide nota ni comprobante y deja de
+    figurar como pendiente en Comisiones."""
     db = get_db_connection()
     cursor = db.cursor()
     for _col_sql in (
-        "ALTER TABLE reportes_servicio ADD COLUMN pagado_pasado_por VARCHAR(100) NULL",
-        "ALTER TABLE reportes_servicio ADD COLUMN pagado_pasado_fecha DATETIME NULL",
+        f"ALTER TABLE reportes_servicio ADD COLUMN {pref}_por VARCHAR(100) NULL",
+        f"ALTER TABLE reportes_servicio ADD COLUMN {pref}_fecha DATETIME NULL",
     ):
         try:
             cursor.execute(_col_sql)
@@ -4563,30 +4563,50 @@ def marcar_pagado_pasado(reporte_id: int, current=Depends(require_admin)):
         if not cursor.fetchone():
             raise HTTPException(status_code=404, detail="Reporte no encontrado")
         cursor.execute(
-            "UPDATE reportes_servicio SET pagado_pasado_por=%s, pagado_pasado_fecha=NOW() WHERE id=%s",
-            (current["username"], reporte_id)
+            f"UPDATE reportes_servicio SET {pref}_por=%s, {pref}_fecha=NOW() WHERE id=%s",
+            (username, reporte_id)
         )
         db.commit()
     finally:
         cursor.close()
         db.close()
-    return {"message": "Reporte marcado como pagado en el pasado"}
 
 
-@app.delete("/reportes-servicio/{reporte_id}/pagado-pasado")
-def quitar_pagado_pasado(reporte_id: int, current=Depends(require_admin)):
-    """Deshace la marca — el reporte vuelve a contar como pendiente."""
+def _quitar_pago_flag(reporte_id: int, pref: str):
     db = get_db_connection()
     cursor = db.cursor()
     try:
         cursor.execute(
-            "UPDATE reportes_servicio SET pagado_pasado_por=NULL, pagado_pasado_fecha=NULL WHERE id=%s",
+            f"UPDATE reportes_servicio SET {pref}_por=NULL, {pref}_fecha=NULL WHERE id=%s",
             (reporte_id,)
         )
         db.commit()
     finally:
         cursor.close()
         db.close()
+
+
+@app.put("/reportes-servicio/{reporte_id}/pagado-pasado")
+def marcar_pagado_pasado(reporte_id: int, current=Depends(require_admin)):
+    _marcar_pago_flag(reporte_id, "pagado_pasado", current["username"])
+    return {"message": "Reporte marcado como P/Pasado"}
+
+
+@app.delete("/reportes-servicio/{reporte_id}/pagado-pasado")
+def quitar_pagado_pasado(reporte_id: int, current=Depends(require_admin)):
+    _quitar_pago_flag(reporte_id, "pagado_pasado")
+    return {"message": "Marca quitada, el reporte vuelve a contar como pendiente"}
+
+
+@app.put("/reportes-servicio/{reporte_id}/pago-tecnico")
+def marcar_pago_tecnico(reporte_id: int, current=Depends(require_admin)):
+    _marcar_pago_flag(reporte_id, "pago_tecnico", current["username"])
+    return {"message": "Reporte marcado como P/Técnico"}
+
+
+@app.delete("/reportes-servicio/{reporte_id}/pago-tecnico")
+def quitar_pago_tecnico(reporte_id: int, current=Depends(require_admin)):
+    _quitar_pago_flag(reporte_id, "pago_tecnico")
     return {"message": "Marca quitada, el reporte vuelve a contar como pendiente"}
 
 
@@ -8779,10 +8799,12 @@ def _conciliar_ingreso(cursor, ingreso_id: int, saldo_pendiente: float,
     """Lógica común de conciliación ingreso↔(nota|factura). Devuelve
     (diferencia, requiere_justificacion, conceptos_finales, marcar_pagada) o
     lanza HTTPException 400. `cursor` es dictionary=True. No inserta nada."""
-    cursor.execute("SELECT monto FROM ingresos_banco WHERE id=%s", (ingreso_id,))
+    cursor.execute("SELECT monto, validado FROM ingresos_banco WHERE id=%s", (ingreso_id,))
     ingreso = cursor.fetchone()
     if not ingreso:
         raise HTTPException(status_code=404, detail="Ingreso no encontrado")
+    if int(ingreso['validado'] or 0) == 2:
+        raise HTTPException(status_code=400, detail="El ingreso fue rechazado; no se puede ligar")
     cursor.execute(
         "SELECT COALESCE(SUM(monto_aplicado),0) AS s FROM ingreso_banco_notas WHERE ingreso_id=%s",
         (ingreso_id,)
@@ -9007,6 +9029,11 @@ def editar_ingreso_banco(ingreso_id: int, data: dict = Body(...)):
     valores.append(ingreso_id)
     cursor2 = db.cursor()
     cursor2.execute(f"UPDATE ingresos_banco SET {', '.join(campos)} WHERE id=%s", valores)
+    # Rechazado (2) = pago inválido: se desliga de todo documento.
+    if 'validado' in data and int(data['validado'] or 0) == 2:
+        cursor2.execute("SELECT id FROM ingreso_banco_notas WHERE ingreso_id=%s", (ingreso_id,))
+        for (link_id,) in cursor2.fetchall():
+            _desligar_link(cursor2, link_id)
     db.commit()
     cursor2.close(); cursor.close(); db.close()
     return {"message": "Ingreso actualizado", "id": ingreso_id}
@@ -9173,6 +9200,49 @@ def asignar_ingreso_a_factura(ingreso_id: int, data: dict = Body(...), current=D
     }
 
 
+def _desligar_link(cursor, link_id: int) -> bool:
+    """Borra una liga ingreso↔(nota|factura) y reabre saldo/lugar_pago del
+    documento. `cursor` plano. No hace commit. False si no existe."""
+    cursor.execute(
+        """SELECT ibn.nota_id, ibn.factura_id, ib.banco
+           FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
+           WHERE ibn.id=%s""",
+        (link_id,)
+    )
+    link = cursor.fetchone()
+    if not link:
+        return False
+    nota_id, factura_id, banco = link
+    cursor.execute("DELETE FROM ingreso_banco_notas_conceptos WHERE link_id=%s", (link_id,))
+    cursor.execute("DELETE FROM ingreso_banco_notas WHERE id=%s", (link_id,))
+    if nota_id:
+        if _saldo_pendiente_nota(cursor, nota_id) > TOLERANCIA_CONCILIACION_PAGOS:
+            cursor.execute(
+                "UPDATE notas_pago SET status='pendiente de pago' WHERE id=%s AND status='pagado'",
+                (nota_id,)
+            )
+        # lugar_pago lo puso asignar-nota desde el banco del ingreso; si ya
+        # no queda ningún ingreso de ese banco ligado, se limpia.
+        cursor.execute(
+            """UPDATE notas_pago SET lugar_pago=NULL
+               WHERE id=%s AND lugar_pago=%s AND NOT EXISTS (
+                 SELECT 1 FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
+                 WHERE ibn.nota_id=%s AND ib.banco=%s)""",
+            (nota_id, banco, nota_id, banco)
+        )
+    if factura_id:
+        if _saldo_pendiente_factura(cursor, factura_id) > TOLERANCIA_CONCILIACION_PAGOS:
+            cursor.execute("UPDATE facturas_pago SET pagado=0 WHERE id=%s", (factura_id,))
+        cursor.execute(
+            """UPDATE facturas_pago SET lugar_pago=NULL
+               WHERE id=%s AND lugar_pago=%s AND NOT EXISTS (
+                 SELECT 1 FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
+                 WHERE ibn.factura_id=%s AND ib.banco=%s)""",
+            (factura_id, banco, factura_id, banco)
+        )
+    return True
+
+
 @app.delete("/ingreso-banco-notas/{link_id}")
 def desligar_ingreso_nota(link_id: int):
     """Quita la liga — libera el monto de vuelta al ingreso y reabre el
@@ -9181,43 +9251,8 @@ def desligar_ingreso_nota(link_id: int):
     db = get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute(
-            """SELECT ibn.nota_id, ibn.factura_id, ib.banco
-               FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
-               WHERE ibn.id=%s""",
-            (link_id,)
-        )
-        link = cursor.fetchone()
-        if not link:
+        if not _desligar_link(cursor, link_id):
             raise HTTPException(status_code=404, detail="Liga no encontrada")
-        nota_id, factura_id, banco = link
-        cursor.execute("DELETE FROM ingreso_banco_notas_conceptos WHERE link_id=%s", (link_id,))
-        cursor.execute("DELETE FROM ingreso_banco_notas WHERE id=%s", (link_id,))
-        if nota_id:
-            if _saldo_pendiente_nota(cursor, nota_id) > TOLERANCIA_CONCILIACION_PAGOS:
-                cursor.execute(
-                    "UPDATE notas_pago SET status='pendiente de pago' WHERE id=%s AND status='pagado'",
-                    (nota_id,)
-                )
-            # lugar_pago lo puso asignar-nota desde el banco del ingreso; si ya
-            # no queda ningún ingreso de ese banco ligado, se limpia.
-            cursor.execute(
-                """UPDATE notas_pago SET lugar_pago=NULL
-                   WHERE id=%s AND lugar_pago=%s AND NOT EXISTS (
-                     SELECT 1 FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
-                     WHERE ibn.nota_id=%s AND ib.banco=%s)""",
-                (nota_id, banco, nota_id, banco)
-            )
-        if factura_id:
-            if _saldo_pendiente_factura(cursor, factura_id) > TOLERANCIA_CONCILIACION_PAGOS:
-                cursor.execute("UPDATE facturas_pago SET pagado=0 WHERE id=%s", (factura_id,))
-            cursor.execute(
-                """UPDATE facturas_pago SET lugar_pago=NULL
-                   WHERE id=%s AND lugar_pago=%s AND NOT EXISTS (
-                     SELECT 1 FROM ingreso_banco_notas ibn JOIN ingresos_banco ib ON ib.id = ibn.ingreso_id
-                     WHERE ibn.factura_id=%s AND ib.banco=%s)""",
-                (factura_id, banco, factura_id, banco)
-            )
         db.commit()
     finally:
         cursor.close()

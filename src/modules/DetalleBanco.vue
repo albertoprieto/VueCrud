@@ -46,6 +46,7 @@
       <div class="movimientos-card">
         <DataTable
           :value="filasFiltradas" responsiveLayout="scroll" :paginator="filasFiltradas.length > 30" :rows="30" dataKey="key"
+          v-model:first="primeraFila"
           :reorderableRows="!filtrosActivos" @row-reorder="onRowReorder"
           :rowClass="rowClass"
         >
@@ -472,8 +473,10 @@ const porValidarResumen = computed(() => {
 // no de filasOrdenadas completa, y desalinearía los índices).
 // Solo reordena dentro del día de la fila movida; el día completo siempre está
 // visible con filtro de mes, así que los índices no chocan con otros días.
+// dragIndex de PrimeVue es relativo a la página actual del paginador.
+const primeraFila = ref(0);
 async function onRowReorder(event) {
-  const movida = filasFiltradas.value[event.dragIndex];
+  const movida = filasFiltradas.value[event.dragIndex + primeraFila.value];
   const dia = diaKey(movida?.fecha);
   const pos = event.value.indexOf(movida);
   const mismoDia = (f) => f && diaKey(f.fecha) === dia;

@@ -18,6 +18,7 @@ export const ESTADOS = {
   PERMISO_PENDIENTE: 'permiso_pendiente',
   GARANTIA: 'garantia',
   PAGADO_PASADO: 'pagado_pasado',
+  PAGO_TECNICO: 'pago_tecnico',
 };
 
 const LABELS_ESTADO = {
@@ -27,7 +28,8 @@ const LABELS_ESTADO = {
   [ESTADOS.CANCELADO]: 'Cancelado',
   [ESTADOS.PERMISO_PENDIENTE]: 'Permiso (pendiente excusado)',
   [ESTADOS.GARANTIA]: 'Garantía (cerrado sin cobro)',
-  [ESTADOS.PAGADO_PASADO]: 'Pagado en el pasado',
+  [ESTADOS.PAGADO_PASADO]: 'P/Pasado',
+  [ESTADOS.PAGO_TECNICO]: 'P/Técnico',
 };
 
 // ── Permiso de pendiente: excusa temporal (Técnico/Cliente) para que un
@@ -152,6 +154,10 @@ export function estadoDeReporte(reporte, indice) {
   if (pendienteReal && reporte?.pagado_pasado_fecha) {
     return { ...base, estado: ESTADOS.PAGADO_PASADO };
   }
+  // "Pago Técnico": lo cobró el técnico, mismo trato que P/Pasado.
+  if (pendienteReal && reporte?.pago_tecnico_fecha) {
+    return { ...base, estado: ESTADOS.PAGO_TECNICO };
+  }
   if (pendienteReal && permisoVigente(reporte)) {
     return { ...base, estado: ESTADOS.PERMISO_PENDIENTE };
   }
@@ -264,7 +270,7 @@ export function agruparPorPersona(reportes, indice, campo) {
     } else if (estado === ESTADOS.GARANTIA) {
       g.reportesGarantia += 1;
     }
-    // CANCELADO y PAGADO_PASADO no suman a ningún total: no son pendiente.
+    // CANCELADO, PAGADO_PASADO y PAGO_TECNICO no suman a ningún total: no son pendiente.
   }
 
   return [...grupos.values()];

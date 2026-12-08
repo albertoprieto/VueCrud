@@ -1197,7 +1197,7 @@ const ingresosDisponiblesFiltrados = computed(() => {
   const q = filtroLigarBusqueda.value.trim().toLowerCase();
   return ingresosDisponibles.value
     .filter(g => {
-      if (g.estado_asignacion === 'asignado') return false;
+      if (g.estado_asignacion === 'asignado' || Number(g.validado) === 2) return false;
       if (!q) return true;
       return (g.banco || '').toLowerCase().includes(q) || (g.imeis || []).some(i => String(i).toLowerCase().includes(q));
     })

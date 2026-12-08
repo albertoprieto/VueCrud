@@ -48,8 +48,12 @@
             <span class="resumen-valor con">{{ totales.reportesGarantia }}</span>
           </div>
           <div class="resumen-item">
-            <span class="resumen-label">Pagado en el pasado</span>
+            <span class="resumen-label">P/Pasado</span>
             <span class="resumen-valor con">{{ totales.reportesPagadoPasado }}</span>
+          </div>
+          <div class="resumen-item">
+            <span class="resumen-label">P/Técnico</span>
+            <span class="resumen-valor con">{{ totales.reportesPagoTecnico }}</span>
           </div>
         </div>
       </div>
@@ -69,7 +73,8 @@
         <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'sin_nota' }" @click="filtroEstado = 'sin_nota'">Sin nota/factura ({{ totales.reportesSinNota }})</button>
         <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'permiso_pendiente' }" @click="filtroEstado = 'permiso_pendiente'">Con permiso ({{ totales.reportesPermisoPendiente }})</button>
         <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'garantia' }" @click="filtroEstado = 'garantia'">Garantía ({{ totales.reportesGarantia }})</button>
-        <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'pagado_pasado' }" @click="filtroEstado = 'pagado_pasado'">Pagado en el pasado ({{ totales.reportesPagadoPasado }})</button>
+        <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'pagado_pasado' }" @click="filtroEstado = 'pagado_pasado'">P/Pasado ({{ totales.reportesPagadoPasado }})</button>
+        <button type="button" class="filtro-btn" :class="{ activo: filtroEstado === 'pago_tecnico' }" @click="filtroEstado = 'pago_tecnico'">P/Técnico ({{ totales.reportesPagoTecnico }})</button>
         <Button
           icon="pi pi-download" label="Descargar reporte" class="p-button-sm btn-descargar"
           :disabled="!reportesFiltrados.length"
@@ -131,7 +136,14 @@
               v-tooltip.top="`Marcado por ${data.pagado_pasado_por || '—'} el ${formatFechaCorta(data.pagado_pasado_fecha)}${esAdmin ? '. Clic para quitar.' : ''}`"
               :style="{ cursor: esAdmin ? 'pointer' : 'default' }"
               @click="quitarPagadoPasadoReporte(data)"
-            >Pagado en el pasado <i v-if="esAdmin" class="pi pi-times" style="font-size:0.65rem;" /></span>
+            >P/Pasado <i v-if="esAdmin" class="pi pi-times" style="font-size:0.65rem;" /></span>
+            <span
+              v-else-if="data.estado === 'pago_tecnico'"
+              class="badge badge-garantia"
+              v-tooltip.top="`Marcado por ${data.pago_tecnico_por || '—'} el ${formatFechaCorta(data.pago_tecnico_fecha)}${esAdmin ? '. Clic para quitar.' : ''}`"
+              :style="{ cursor: esAdmin ? 'pointer' : 'default' }"
+              @click="quitarPagoTecnicoReporte(data)"
+            >P/Técnico <i v-if="esAdmin" class="pi pi-times" style="font-size:0.65rem;" /></span>
             <span v-else-if="data.referencia?.lugarPago">{{ data.referencia.lugarPago }}</span>
             <span v-else style="color:var(--color-border);">—</span>
           </template>
@@ -173,9 +185,15 @@
             />
             <Button
               v-if="esAdmin && tipo === 'vendedor' && (data.estado === 'sin_comprobante' || data.estado === 'sin_nota')"
-              icon="pi pi-history" label="Pagado en el pasado" class="p-button-sm p-button-text btn-garantia"
+              icon="pi pi-history" label="P/Pasado" class="p-button-sm p-button-text btn-garantia"
               :loading="marcandoPagadoPasado === data.id"
               @click="marcarPagadoPasadoReporte(data)"
+            />
+            <Button
+              v-if="esAdmin && tipo === 'vendedor' && (data.estado === 'sin_comprobante' || data.estado === 'sin_nota')"
+              icon="pi pi-wrench" label="P/Técnico" class="p-button-sm p-button-text btn-garantia"
+              :loading="marcandoPagoTecnico === data.id"
+              @click="marcarPagoTecnicoReporte(data)"
             />
           </template>
         </Column>
@@ -430,7 +448,7 @@ import Dropdown from 'primevue/dropdown';
 import Calendar from 'primevue/calendar';
 import { useToast } from 'primevue/usetoast';
 import { useLoginStore } from '@/stores/loginStore';
-import { getReportesServicioTodos, marcarPermisoPendiente, quitarPermisoPendiente, transferirVendedor, marcarGarantia, quitarGarantia, marcarPagadoPasado, quitarPagadoPasado } from '@/services/reportesService';
+import { getReportesServicioTodos, marcarPermisoPendiente, quitarPermisoPendiente, transferirVendedor, marcarGarantia, quitarGarantia, marcarPagadoPasado, quitarPagadoPasado, marcarPagoTecnico, quitarPagoTecnico } from '@/services/reportesService';
 import { getNotas, getFacturas } from '@/services/pagosService';
 import {
   indexarNotasFacturas, reportesDePersona, agruparPorPersona, mesesDisponibles, filtrarPorMes, mesActual, ESTADOS,
@@ -529,7 +547,7 @@ const totales = computed(() => {
     totalVendido: 0, totalConComprobante: 0, totalSinComprobante: 0, totalSinNota: 0,
     reportesConComprobante: 0, reportesSinComprobante: 0, reportesSinNota: 0,
     montoTecnicoConComprobante: 0, montoTecnicoSinComprobante: 0,
-    reportesPermisoPendiente: 0, reportesGarantia: 0, reportesPagadoPasado: 0,
+    reportesPermisoPendiente: 0, reportesGarantia: 0, reportesPagadoPasado: 0, reportesPagoTecnico: 0,
   };
   for (const r of reportesPersona.value) {
     const total = Number(r.total) || 0;
@@ -553,6 +571,8 @@ const totales = computed(() => {
       t.reportesGarantia += 1;
     } else if (r.estado === ESTADOS.PAGADO_PASADO) {
       t.reportesPagadoPasado += 1;
+    } else if (r.estado === ESTADOS.PAGO_TECNICO) {
+      t.reportesPagoTecnico += 1;
     }
   }
   return t;
@@ -825,25 +845,31 @@ async function quitarGarantiaReporte(reporte) {
   }
 }
 
-// ── Pagado en el pasado — sin nota ni comprobante, directo con un clic. ──
+// ── P/Pasado y P/Técnico — sin nota ni comprobante, directo con un clic. ──
 const marcandoPagadoPasado = ref(null);
+const marcandoPagoTecnico = ref(null);
 
-async function marcarPagadoPasadoReporte(reporte) {
-  marcandoPagadoPasado.value = reporte.id;
+async function marcarPagoFlag(reporte, cargando, fn, etiqueta) {
+  cargando.value = reporte.id;
   try {
-    await marcarPagadoPasado(reporte.id);
-    toast.add({ severity: 'success', summary: 'Marcado', detail: 'Reporte marcado como pagado en el pasado.', life: 3000 });
+    await fn(reporte.id);
+    toast.add({ severity: 'success', summary: 'Marcado', detail: `Reporte marcado como ${etiqueta}.`, life: 3000 });
     await cargar();
   } catch (e) {
     toast.add({ severity: 'error', summary: 'Error', detail: e?.response?.data?.detail || 'No se pudo marcar el reporte.', life: 4500 });
   }
-  marcandoPagadoPasado.value = null;
+  cargando.value = null;
 }
 
-async function quitarPagadoPasadoReporte(reporte) {
+const marcarPagadoPasadoReporte = (r) => marcarPagoFlag(r, marcandoPagadoPasado, marcarPagadoPasado, 'P/Pasado');
+const marcarPagoTecnicoReporte = (r) => marcarPagoFlag(r, marcandoPagoTecnico, marcarPagoTecnico, 'P/Técnico');
+const quitarPagadoPasadoReporte = (r) => quitarPagoFlag(r, quitarPagadoPasado);
+const quitarPagoTecnicoReporte = (r) => quitarPagoFlag(r, quitarPagoTecnico);
+
+async function quitarPagoFlag(reporte, fn) {
   if (!esAdmin.value) return;
   try {
-    await quitarPagadoPasado(reporte.id);
+    await fn(reporte.id);
     toast.add({ severity: 'success', summary: 'Marca quitada', detail: 'El reporte vuelve a contar como pendiente.', life: 3500 });
     await cargar();
   } catch (e) {

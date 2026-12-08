@@ -109,7 +109,8 @@
       <Column header="Nota / Factura">
         <template #body="slotProps">
           <span v-if="slotProps.data.cierre_garantia_fecha" style="font-weight:bold; color:var(--color-success, #28a745);">Es garantía</span>
-          <span v-else-if="slotProps.data.pagado_pasado_fecha" style="font-weight:bold; color:var(--color-success, #28a745);">Pagado en el pasado</span>
+          <span v-else-if="slotProps.data.pagado_pasado_fecha" style="font-weight:bold; color:var(--color-success, #28a745);">P/Pasado</span>
+          <span v-else-if="slotProps.data.pago_tecnico_fecha" style="font-weight:bold; color:var(--color-success, #28a745);">P/Técnico</span>
           <router-link
             v-else-if="asignacionPagoMap[slotProps.data.id]"
             :to="asignacionPagoMap[slotProps.data.id].tipo === 'factura'
@@ -523,7 +524,7 @@ const asignacionPagoMap = computed(() => {
 // Verde: con nota/factura y pagado (o con comprobante de pago cargado), o
 // cerrado por garantía — Rojo: con nota/factura y sin pagar — Amarillo: sin nota/factura
 function filaClasePago(data) {
-  if (data.cierre_garantia_fecha || data.pagado_pasado_fecha) return 'fila-pago-verde';
+  if (data.cierre_garantia_fecha || data.pagado_pasado_fecha || data.pago_tecnico_fecha) return 'fila-pago-verde';
   if (data.comprobante_path) return 'fila-pago-verde';
   const asignacion = asignacionPagoMap.value[data.id];
   if (!asignacion) return 'fila-pago-amarillo';
@@ -1055,7 +1056,7 @@ async function exportarSinNota() {
     for (const nota of notas) {
       for (const id of (nota.reporte_ids || [])) reportesConNota.add(id);
     }
-    const sinNota = reportes.value.filter(r => !reportesConNota.has(r.id) && !r.pagado_pasado_fecha);
+    const sinNota = reportes.value.filter(r => !reportesConNota.has(r.id) && !r.pagado_pasado_fecha && !r.pago_tecnico_fecha);
     if (!sinNota.length) {
       toast.add({ severity: 'info', summary: 'Sin pendientes', detail: 'Todos los reportes ya tienen nota.', life: 3500 });
       return;
